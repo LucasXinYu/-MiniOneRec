@@ -108,6 +108,7 @@ def train(
     # wandb params
     wandb_project: str = "",
     wandb_run_name: str = "",
+    use_wandb: bool = False,
     resume_from_checkpoint: str = None,  # either training checkpoint or final adapter
     category: str="",
     train_from_scratch: bool = False,
@@ -115,7 +116,12 @@ def train(
     item_meta_path: str = "",
 ):
     set_seed(seed)
-    os.environ['WANDB_PROJECT'] = wandb_project
+    if use_wandb:
+        if wandb_project:
+            os.environ["WANDB_PROJECT"] = wandb_project
+    else:
+        os.environ["WANDB_MODE"] = "disabled"
+        os.environ["WANDB_DISABLED"] = "true"
     category_dict = {"Industrial_and_Scientific": "industrial and scientific items", "Office_Products": "office products", "Toys_and_Games": "toys and games", "Sports": "sports and outdoors", "Books": "books"}
     print(category)
     category = category_dict[category]
@@ -229,7 +235,6 @@ def train(
         train_dataset=hf_train_dataset,
         eval_dataset=hf_val_dataset,
         args=transformers.TrainingArguments(
-            # deepspeed=deepspeed,
             run_name=wandb_run_name,
             per_device_train_batch_size=micro_batch_size,
             per_device_eval_batch_size=micro_batch_size,
@@ -241,7 +246,7 @@ def train(
             logging_steps=1,
             optim="adamw_torch",
             eval_strategy="steps",
-            eval_steps=eval_step, 
+            eval_steps=eval_step,
             save_strategy="steps",
             save_steps=eval_step,
             output_dir=output_dir,
@@ -249,7 +254,7 @@ def train(
             load_best_model_at_end=True,
             ddp_find_unused_parameters=False if ddp else None,
             group_by_length=group_by_length,
-            report_to=None,
+            report_to=("wandb" if use_wandb else "none"),
         ),
         data_collator=transformers.DataCollatorForSeq2Seq(
             tokenizer, pad_to_multiple_of=8, return_tensors="pt", padding=True

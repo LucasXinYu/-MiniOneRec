@@ -2,10 +2,15 @@
 # SFT script configured for 4 GPUs (3,4,5,6) with Qwen2.5-1.5B-Instruct
 
 export NCCL_IB_DISABLE=1
-export CUDA_VISIBLE_DEVICES=3,4,5,6
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-3,4,5,6}"
+MASTER_ADDR="${MASTER_ADDR:-127.0.0.1}"
+MASTER_PORT="${MASTER_PORT:-29500}"
 
-BASE_MODEL="/home/ubuntu/.cache/huggingface/hub/models--Qwen--Qwen2.5-1.5B-Instruct/snapshots/989aa7980e4cf806f80c7fef2b1adb7bc71aa306"
-OUTPUT_DIR="./output/sft_qwen2.5-1.5b-instruct"
+BASE_MODEL="${BASE_MODEL:-Qwen/Qwen2.5-1.5B-Instruct}"
+OUTPUT_DIR="${OUTPUT_DIR:-/mnt/bn/pistis/xinyu/hf/minionerec/outputs/sft_industrial_qwen2.5-1.5b}"
+ 
+
+
 
 for category in "Industrial_and_Scientific"; do
     train_file=$(ls -f ./data/Amazon/train/${category}*11.csv)
@@ -17,10 +22,12 @@ for category in "Industrial_and_Scientific"; do
     echo "Info:  ${info_file}"
 
     torchrun --nproc_per_node 4 \
+            --master_addr "${MASTER_ADDR}" \
+            --master_port "${MASTER_PORT}" \
             sft.py \
             --base_model ${BASE_MODEL} \
-            --batch_size 1024 \
-            --micro_batch_size 16 \
+            --batch_size 128 \
+            --micro_batch_size 4 \
             --train_file ${train_file} \
             --eval_file ${eval_file} \
             --output_dir ${OUTPUT_DIR} \
