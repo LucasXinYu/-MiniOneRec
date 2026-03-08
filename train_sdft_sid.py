@@ -38,7 +38,9 @@ def _extract_sid_tokens(text: str) -> list[str]:
     if text is None:
         return []
     s = str(text)
-    toks = _SID_TOKEN_RE.findall(s)
+    lines = s.splitlines()
+    last = lines[-1] if lines else s
+    toks = _SID_TOKEN_RE.findall(last)
     if len(toks) >= 3:
         return toks[:3]
     return toks
@@ -163,6 +165,7 @@ def parse_args():
     p.add_argument("--alpha", type=float, default=1.0)
     p.add_argument("--generate_from_teacher", action="store_true")
     p.add_argument("--use_vllm", action="store_true")
+    p.add_argument("--enable_reasoning", action="store_true")
 
     p.add_argument("--seed", type=int, default=42)
     return p.parse_args()
@@ -173,6 +176,30 @@ def main():
 
     train_dataset = load_from_disk(f"{args.data_dir}/train")
     eval_dataset = load_from_disk(f"{args.data_dir}/test")
+
+    if args.enable_reasoning:
+        def add_reasoning(ex):
+            def transform(msgs):
+                if isinstance(msgs, list) and msgs and isinstance(msgs[0], dict):
+                    content = str(msgs[0].get("content", ""))
+                    phrase = "Return only the SID tokens separated by spaces, in the format: <a_*> <b_*> <c_*>"
+                    if phrase in content:
+                        content = content.replace(
+                            phrase,
+                            "First explain your reasoning step by step based on the user's history. Then, in the last line, output only the SID tokens separated by spaces, in the format: <a_*> <b_*> <c_*>",
+                        )
+                    else:
+                        content = content.rstrip() + "\n\nFirst explain your reasoning step by step based on the user's history. Then, in the last line, output only the SID tokens separated by spaces, in the format: <a_*> <b_*> <c_*>"
+                    return [{"role": "user", "content": content}]
+                return msgs
+
+            ex["prompt"] = transform(ex["prompt"])
+            if "teacher_prompt" in ex:
+                ex["teacher_prompt"] = transform(ex["teacher_prompt"])
+            return ex
+
+        train_dataset = train_dataset.map(add_reasoning)
+        eval_dataset = eval_dataset.map(add_reasoning)
 
     dtype = torch.bfloat16 if torch.cuda.is_available() else None
 
@@ -240,8 +267,9 @@ def main():
         max_grad_norm=1,
         report_to="none",
         output_dir=args.output_dir,
-        log_completions=False,
-        sync_ref_model=True,
+        log_completions=True,
+        num_completions_to_print=8,
+        sync_ref_model=not bool(args.load_teacher_in_8bit),
         ref_model_sync_steps=1,
         ref_model_mixup_alpha=0.01,
         vllm_importance_sampling_correction=True,
