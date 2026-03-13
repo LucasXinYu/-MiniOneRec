@@ -9,9 +9,8 @@ import torch
 from datasets import load_from_disk
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
-sys.path.append("/opt/tiger/pistis_private/self-distillation")
-from distil_config import DistilConfig
-from distil_trainer import DistilTrainer
+from self_distillation.distil_config import DistilConfig
+from self_distillation.distil_trainer import DistilTrainer
 
 
 _SID_TOKEN_RE = re.compile(r"<[abc]_\d+>")

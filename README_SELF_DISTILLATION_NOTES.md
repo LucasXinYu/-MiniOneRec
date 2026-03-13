@@ -1,4 +1,6 @@
-# MiniOneRec × Self-Distillation 本地流程记录（2026-03-08）
+# MiniOneRec × Self-Distillation 报告（2026-03-08）
+
+目标：将 Self-Distillation/SFT 的关键结果与最小可复现实验指令集中呈现，减少重复，便于评审。
 
 ## 1) 环境激活
 
@@ -30,14 +32,19 @@ Checkpoint 保存位置：
 - 脚本的 `OUTPUT_DIR`（可通过环境变量覆盖）
 - 训练结束会额外保存一份到：`${OUTPUT_DIR}/final_checkpoint/`
 
-评测结果（k = [1, 3, 5, 10, 20, 50]）：
-
+### 结果汇总（k = [1, 3, 5, 10, 20, 50]）
 - Base model
   - NDCG: [0.0002206, 0.0002206, 0.0004863, 0.00116233, 0.0016579, 0.00289139]
   - HR:   [0.0002206, 0.0002206, 0.00088242, 0.00308846, 0.0050739, 0.01147143]
 - SFT model
   - NDCG: [0.06750496, 0.08310446, 0.0883443, 0.09747155, 0.10529028, 0.11556235]
   - HR:   [0.06750496, 0.0941981, 0.10699316, 0.13545114, 0.16655636, 0.21839841]
+- SDFT student（no reasoning）
+  - NDCG: [0.06772557, 0.08360867, 0.08907719, 0.09718889, 0.10540951, 0.11642907]
+  - HR:   [0.06772557, 0.09463931, 0.10787558, 0.13324509, 0.16567395, 0.22104567]
+- SDFT student（checkpoint-1000）
+  - NDCG: [0.06706375, 0.08335918, 0.08900806, 0.09753629, 0.10576885, 0.11641446]
+  - HR:   [0.06706375, 0.09485992, 0.10853739, 0.13523053, 0.1681006, 0.22170748]
 
 评测结果（k = [1, 3, 5, 10, 20, 50]）：
 
@@ -100,41 +107,16 @@ PY
 - 适合作为“无泄露标签”的主线实验。
 
 ```bash
-# 环境变量
-source /mnt/bn/pistis/xinyu/hf/minionerec/.venv/bin/activate
-export WANDB_MODE=disabled
-unset WANDB_API_KEY
-
-export CUDA_VISIBLE_DEVICES=0,1,2,3
-export MASTER_ADDR=127.0.0.1
-export MASTER_PORT=$(python -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()")
-
-echo "MASTER_PORT=$MASTER_PORT"
-
-# 学生生成的 SDFT（Reverse KL, alpha=0.5）
-nohup python -m torch.distributed.run \
-  --nproc_per_node=4 \
-  --master_addr=$MASTER_ADDR \
-  --master_port=$MASTER_PORT \
-  /opt/tiger/pistis_private/MiniOneRec/train_sdft_sid.py \
+cd /opt/tiger/pistis_private/MiniOneRec
+export CUDA_VISIBLE_DEVICES=0,1,2,3; export WANDB_MODE=disabled; unset WANDB_API_KEY
+python -m torch.distributed.run --nproc_per_node=4 /opt/tiger/pistis_private/MiniOneRec/train_sdft_sid.py \
   --model_name /mnt/bn/pistis/xinyu/hf/minionerec/outputs/sft_industrial_qwen2.5-1.5b/final_checkpoint \
   --output_dir /mnt/bn/pistis/xinyu/hf/minionerec/sdft_ckpt_industrial_student \
   --data_dir /mnt/bn/pistis/xinyu/hf/minionerec/sdft_data_industrial \
   --sid_index_path /opt/tiger/pistis_private/MiniOneRec/data/Amazon/index/Industrial_and_Scientific.index.json \
-  --num_train_epochs 1 \
-  --num_prompts_per_batch 32 \
-  --max_prompt_length 1024 \
-  --max_completion_length 64 \
-  --min_completion_tokens 3 \
-  --num_generations 8 \
-  --metric ndcg \
-  --metric_k 8 \
-  --alpha 0.5 \
-  --optim paged_adamw_8bit \
-  --load_teacher_in_8bit \
-  > sdft_student_gen.log 2>&1 &
-
-echo $! > sdft_student_gen.pid
+  --num_train_epochs 1 --num_prompts_per_batch 32 --max_prompt_length 1024 \
+  --max_completion_length 64 --min_completion_tokens 3 --num_generations 8 \
+  --metric ndcg --metric_k 8 --alpha 0.5 --optim paged_adamw_8bit --load_teacher_in_8bit
 ```
 
 ### 5.2 老师生成（teacher generate，调研用）
@@ -145,43 +127,46 @@ echo $! > sdft_student_gen.pid
 - 更适合做“teacher prompt 是否有帮助”的对比实验，不建议直接拿结果做线上。
 
 ```bash
-source /mnt/bn/pistis/xinyu/hf/minionerec/.venv/bin/activate
-export WANDB_MODE=disabled
-unset WANDB_API_KEY
-
-export CUDA_VISIBLE_DEVICES=4,5,6,7
-export MASTER_ADDR=127.0.0.1
-export MASTER_PORT=$(python -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()")
-
-echo "MASTER_PORT=$MASTER_PORT"
-
-nohup python -m torch.distributed.run \
-  --nproc_per_node=4 \
-  --master_addr=$MASTER_ADDR \
-  --master_port=$MASTER_PORT \
-  /opt/tiger/pistis_private/MiniOneRec/train_sdft_sid.py \
+cd /opt/tiger/pistis_private/MiniOneRec
+export CUDA_VISIBLE_DEVICES=4,5,6,7; export WANDB_MODE=disabled; unset WANDB_API_KEY
+python -m torch.distributed.run --nproc_per_node=4 /opt/tiger/pistis_private/MiniOneRec/train_sdft_sid.py \
   --model_name /mnt/bn/pistis/xinyu/hf/minionerec/outputs/sft_industrial_qwen2.5-1.5b/final_checkpoint \
   --output_dir /mnt/bn/pistis/xinyu/hf/minionerec/sdft_ckpt_industrial_teacher \
   --data_dir /mnt/bn/pistis/xinyu/hf/minionerec/sdft_data_industrial \
   --sid_index_path /opt/tiger/pistis_private/MiniOneRec/data/Amazon/index/Industrial_and_Scientific.index.json \
-  --num_train_epochs 1 \
-  --num_prompts_per_batch 32 \
-  --max_prompt_length 1024 \
-  --max_completion_length 64 \
-  --min_completion_tokens 3 \
-  --num_generations 8 \
-  --metric ndcg \
-  --metric_k 8 \
-  --alpha 0.5 \
-  --optim paged_adamw_8bit \
-  --load_teacher_in_8bit \
-  --generate_from_teacher \
-  > sdft_teacher_gen.log 2>&1 &
-
-echo $! > sdft_teacher_gen.pid
+  --num_train_epochs 1 --num_prompts_per_batch 32 --max_prompt_length 1024 \
+  --max_completion_length 64 --min_completion_tokens 3 --num_generations 8 \
+  --metric ndcg --metric_k 8 --alpha 0.5 --optim paged_adamw_8bit --load_teacher_in_8bit \
+  --generate_from_teacher
 ```
 
 ## 3.10) 运行记录（2026-03-10，后续 evaluate 用）
+
+
+# 1) 激活环境 & 基本环境变量
+source /mnt/bn/pistis/xinyu/hf/minionerec/.venv/bin/activate
+export WANDB_MODE=disabled
+unset WANDB_API_KEY
+
+# 打开 reward debug & completion 打印
+export DEBUG_REWARD=0
+
+# 2) 进入项目目录
+cd /opt/tiger/pistis_private/MiniOneRec
+
+# 3) 只用 0,1,2,3 四张卡
+export CUDA_VISIBLE_DEVICES=0,1,2,3
+
+# 4) 分配一个随机空闲端口
+export MASTER_ADDR=127.0.0.1
+export MASTER_PORT=$(python - << 'PY'
+import socket
+s = socket.socket()
+s.bind(('', 0))
+print(s.getsockname()[1])
+s.close()
+PY
+)
 
 - student generate（no reasoning, Reverse KL / alpha=1.0）
   - 输出模型目录：`/mnt/bn/pistis/xinyu/hf/minionerec/sdft_ckpt_industrial_student_no_reasoning_reversekl`
@@ -209,65 +194,11 @@ echo $! > sdft_teacher_gen.pid
     --load_teacher_in_8bit \
     > sdft_student_gen_no_reasoning_reverse_kl.log 2>&1 &
 
-  echo $! > sdft_student_gen_no_reasoning.pid
-  ```
+评测结果（k = [1, 3, 5, 10, 20, 50]）：
+- Student generate（no reasoning）
+  - NDCG: [0.06772557, 0.08360867, 0.08907719, 0.09718889, 0.10540951, 0.11642907]
+  - HR:   [0.06772557, 0.09463931, 0.10787558, 0.13324509, 0.16567395, 0.22104567]
 
-- epoch=5（no reasoning）两组对比（后续 evaluate 用）
-  - student generate 输出模型目录：`/mnt/bn/pistis/xinyu/hf/minionerec/sdft_ckpt_industrial_student_no_reasoning_epoch5`
-  - teacher generate 输出模型目录：`/mnt/bn/pistis/xinyu/hf/minionerec/sdft_ckpt_industrial_teacher_no_reasoning_epoch5`
-
-  student generate（不加 `--generate_from_teacher`）：
-
-  ```bash
-  nohup python -m torch.distributed.run \
-    --nproc_per_node=4 \
-    --master_addr=$MASTER_ADDR \
-    --master_port=$MASTER_PORT \
-    /opt/tiger/pistis_private/MiniOneRec/train_sdft_sid.py \
-    --model_name /mnt/bn/pistis/xinyu/hf/minionerec/outputs/sft_industrial_qwen2.5-1.5b/final_checkpoint \
-    --output_dir /mnt/bn/pistis/xinyu/hf/minionerec/sdft_ckpt_industrial_student_no_reasoning_epoch5 \
-    --data_dir /mnt/bn/pistis/xinyu/hf/minionerec/sdft_data_industrial \
-    --sid_index_path /opt/tiger/pistis_private/MiniOneRec/data/Amazon/index/Industrial_and_Scientific.index.json \
-    --num_train_epochs 5 \
-    --num_prompts_per_batch 32 \
-    --max_prompt_length 1024 \
-    --max_completion_length 64 \
-    --min_completion_tokens 3 \
-    --num_generations 8 \
-    --metric ndcg \
-    --metric_k 8 \
-    --alpha 0.5 \
-    --optim paged_adamw_8bit \
-    --load_teacher_in_8bit \
-    > sdft_student_gen_no_reasoning_epoch5.log 2>&1 &
-  ```
-
-  teacher generate（加 `--generate_from_teacher`）：
-
-  ```bash
-  nohup python -m torch.distributed.run \
-    --nproc_per_node=4 \
-    --master_addr=$MASTER_ADDR \
-    --master_port=$MASTER_PORT \
-    /opt/tiger/pistis_private/MiniOneRec/train_sdft_sid.py \
-    --model_name /mnt/bn/pistis/xinyu/hf/minionerec/outputs/sft_industrial_qwen2.5-1.5b/final_checkpoint \
-    --output_dir /mnt/bn/pistis/xinyu/hf/minionerec/sdft_ckpt_industrial_teacher_no_reasoning_epoch5 \
-    --data_dir /mnt/bn/pistis/xinyu/hf/minionerec/sdft_data_industrial \
-    --sid_index_path /opt/tiger/pistis_private/MiniOneRec/data/Amazon/index/Industrial_and_Scientific.index.json \
-    --num_train_epochs 5 \
-    --num_prompts_per_batch 32 \
-    --max_prompt_length 1024 \
-    --max_completion_length 64 \
-    --min_completion_tokens 3 \
-    --num_generations 8 \
-    --metric ndcg \
-    --metric_k 8 \
-    --alpha 0.5 \
-    --optim paged_adamw_8bit \
-    --load_teacher_in_8bit \
-    --generate_from_teacher \
-    > sdft_teacher_gen_no_reasoning_epoch5.log 2>&1 &
-  ```
 
 ## 6) 常用参数说明（SDFT 特有）
 
